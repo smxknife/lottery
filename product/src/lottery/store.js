@@ -11,7 +11,6 @@ export const state = reactive({
   ready: false, // 基础数据与 3D 名牌是否初始化完成
   screen: 'enter', // enter: 数字墙(桌面) | lottery: 抽奖(球体)
   prizes: [], // 奖品配置（来自服务端 config.js）
-  EACH_COUNT: [], // 每次抽取个数配置
   COMPANY: '', // 卡片企业标识
   users: [], // 全部参与人员 [工号, 姓名, 部门]
   luckyUsers: {}, // 已中奖人员：{ type: [人员...] }
@@ -20,6 +19,9 @@ export const state = reactive({
   isLotting: false, // 是否处于抽奖流程中（旋转 / 出结果动画）
   spinning: false, // 3D 球是否正在旋转（用于"结束抽奖"按钮态）
   currentTake: 0, // 本轮已预扣的抽取名额（用于奖品剩余数展示）
+  resultVisible: false, // 是否正在展示中奖结果（用于控制抽奖前的奖品展示）
+  introPlaying: false, // 是否正在播放「奖品飞入中央」的开场动效
+  introSeq: 0, // 开场动效序号（每轮自增，用于重置动效）
   qipaoList: [] // 右侧气泡提示队列
 })
 

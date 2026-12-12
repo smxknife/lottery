@@ -63,8 +63,8 @@ function drawStars() {
     resize()
   }
 
-  ctx.fillStyle = 'rgba(0,10,20,1)'
-  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  // 透明背景，让 CSS 红色渐变显示出来
+  ctx.clearRect(0, 0, canvas.width, canvas.height)
 
   for (let i = 0; i < stars.length; i++) {
     const star = stars[i]
@@ -74,7 +74,7 @@ function drawStars() {
     pixelY += centerY
     pixelRadius = 1 * (focalLength / star.z)
 
-    ctx.fillStyle = 'rgba(209, 255, 255, ' + star.o + ')'
+    ctx.fillStyle = 'rgba(255, 255, 255, ' + star.o + ')'
     ctx.fillRect(pixelX, pixelY, pixelRadius, pixelRadius)
   }
 }

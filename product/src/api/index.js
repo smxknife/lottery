@@ -22,6 +22,8 @@ export const api = {
   getUsers: () => post('/getUsers'),
   /** 保存中奖数据 { type, data } */
   saveData: (type, data) => post('/saveData', { type, data }),
+  /** 覆盖保存某个奖项的完整中奖名单 { type, data } */
+  setLuckyData: (type, data) => post('/saveLuckyData', { type, data }),
   /** 保存不在场/作废名单 { data } */
   saveErrorData: data => post('/errorData', { data }),
   /** 导出抽奖结果 Excel，返回 { type, url } */

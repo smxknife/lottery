@@ -3,7 +3,20 @@ const opn = require("opn");
 const bodyParser = require("body-parser");
 const path = require("path");
 const chokidar = require("chokidar");
-const cfg = require("./config");
+let cfg = require("./config");
+
+// config.js 改动后自动重新加载，改奖品/图片只需刷新页面，不必重启服务
+chokidar
+  .watch(path.join(__dirname, "config.js"))
+  .on("change", () => {
+    try {
+      delete require.cache[require.resolve("./config")];
+      cfg = require("./config");
+      log("config.js 已更新，奖品配置已重新加载");
+    } catch (e) {
+      log(`config.js 重新加载失败：${e.message}`);
+    }
+  });
 
 const {
   loadXML,
@@ -22,7 +35,6 @@ let app = express(),
   curData = {},
   luckyData = {},
   errorData = [],
-  defaultType = cfg.prizes[0]["type"],
   defaultPage = `default data`;
 
 //这里指定参数使用 json 格式
@@ -117,6 +129,25 @@ router.post("/saveData", (req, res, next) => {
     });
 });
 
+// 覆盖保存某个奖项的完整中奖名单（用于结果落库 / 撤销）
+router.post("/saveLuckyData", (req, res, next) => {
+  const { type, data } = req.body;
+  luckyData[type] = Array.isArray(data) ? data : [];
+  saveDataFile(luckyData)
+    .then(() => {
+      res.json({
+        type: "设置成功！"
+      });
+      log(`覆盖保存奖项[${type}]中奖名单成功`);
+    })
+    .catch(() => {
+      res.json({
+        type: "设置失败！"
+      });
+      log(`覆盖保存奖项[${type}]中奖名单失败`);
+    });
+});
+
 // 保存抽奖数据
 router.post("/errorData", (req, res, next) => {
   let data = req.body;
@@ -137,11 +168,33 @@ router.post("/errorData", (req, res, next) => {
 
 // 保存数据到excel中去
 router.post("/export", (req, res, next) => {
-  let type = [1, 2, 3, 4, 5, defaultType],
-    outData = [["工号", "姓名", "部门"]];
-  cfg.prizes.forEach(item => {
-    outData.push([item.text]);
-    outData = outData.concat(luckyData[item.type] || []);
+  // 导出模板：奖项 | 姓名 | 部门 | 奖品
+  const header = ["奖项", "姓名", "部门", "奖品"];
+
+  /** 把某个奖项的 items 按 count 展开成逐个奖品的名称列表 */
+  const expandItems = prize => {
+    const list = [];
+    (prize.items || []).forEach(it => {
+      const n = Math.max(1, it.count || 1);
+      for (let i = 0; i < n; i++) list.push(it.title || "");
+    });
+    return list;
+  };
+
+  let outData = [header];
+  cfg.prizes.forEach(prize => {
+    if (prize.type === 0) return;
+    const winners = luckyData[prize.type] || [];
+    if (!winners.length) return;
+
+    const units = expandItems(prize);
+    winners.forEach((row, index) => {
+      const cells = Array.isArray(row) ? row : [row];
+      // 兼容 [姓名, 部门] 与 [工号, 姓名, 部门] 两种人员表
+      const name = cells.length >= 3 ? cells[1] || "" : cells[0] || "";
+      const dept = cells.length >= 3 ? cells[2] || "" : cells[1] || "";
+      outData.push([prize.text, name, dept, units[index] || ""]);
+    });
   });
 
   writeXML(outData, "/抽奖结果.xlsx")

@@ -17,6 +17,7 @@ import { NUMBER_MATRIX } from './config.js'
 import { api } from '../api/index.js'
 
 const ROTATE_TIME = 3000
+const INTRO_TIME = 3000 // 每轮抽奖前，奖品飞行动效时长（需与 CSS 中 prizeFlight 保持一致）
 const ROTATE_LOOP = 1000
 const ROW_COUNT = 7
 const COLUMN_COUNT = 17
@@ -31,6 +32,7 @@ const targets = { table: [], sphere: [] }
 let rotateObj = null // 当前球体旋转 Tween
 let selectedCardIndex = [] // 本次选中的卡片下标
 let currentLuckys = [] // 本次选中的中奖人员
+let roundSaved = false // 本轮结果是否已落库（避免重复写入）
 let HIGHLIGHT_CELL = [] // 高亮格子（年份数字图案）
 let shineTimer = null // 卡片随机闪烁定时器
 let rafId = null // requestAnimationFrame 句柄
@@ -38,6 +40,11 @@ let disposed = false
 
 const random = num => Math.floor(Math.random() * num)
 const curPrize = () => state.prizes[state.currentPrizeIndex]
+const prizeLabel = () => {
+  const p = curPrize()
+  if (!p) return ''
+  return p.text + (p.title ? ' ' + p.title : '')
+}
 
 /* ============================ 生命周期 ============================ */
 
@@ -70,28 +77,35 @@ export async function boot(container) {
   const cfg = (temp && temp.cfgData) || {}
 
   state.prizes = cfg.prizes || []
-  state.EACH_COUNT = cfg.EACH_COUNT || []
   state.COMPANY = cfg.COMPANY || ''
   state.users = Array.isArray(users) ? users : []
   state.luckyUsers = (temp && temp.luckyData) || {}
   state.leftUsers = (temp && temp.leftUsers) || []
   state.currentTake = 0
+  state.resultVisible = false
+  state.introPlaying = false
+  state.introSeq = 0
   HIGHLIGHT_CELL = createHighlight()
 
   // 从最低奖（数组尾部）向高奖方向，找到第一个未抽满的奖项作为当前奖项
   let idx = state.prizes.length - 1
   for (; idx > -1; idx--) {
-    const lucky = state.luckyUsers[idx]
-    if (lucky && lucky.length >= state.prizes[idx].count) {
+    const p = state.prizes[idx]
+    if (!p || p.type === 0) {
+      continue
+    }
+    const lucky = state.luckyUsers[p.type]
+    if (lucky && lucky.length >= p.count) {
       continue
     }
     break
   }
-  state.currentPrizeIndex = idx > -1 ? idx : 0
+  // 所有奖项都抽完时，停留在最高等级奖项，不要落到 type 0 的占位奖
+  state.currentPrizeIndex = idx > -1 ? idx : topPrizeIndex()
 
-  const showTable = state.leftUsers.length === state.users.length
-  state.screen = showTable ? 'enter' : 'lottery'
-  initCards(showTable)
+  // 始终显示球体（去年效果）
+  state.screen = 'lottery'
+  initCards(false)
   bootedInit()
 }
 
@@ -188,12 +202,11 @@ function createCard(user, isBold, id, showTable) {
     }
   } else {
     element.className = 'element'
-    element.style.backgroundColor =
-      'rgba(0,127,127,' + (Math.random() * 0.7 + 0.25) + ')'
+    element.style.backgroundColor = 'rgba(255,255,255,' + (Math.random() * 0.2 + 0.75) + ')'
   }
-  element.appendChild(createElement('company', state.COMPANY))
-  element.appendChild(createElement('name', user[1]))
-  element.appendChild(createElement('details', user[0] + '<br/>' + user[2]))
+  element.appendChild(createElement('company', '一心向上'))
+  element.appendChild(createElement('name', user[0]))
+  element.appendChild(createElement('details', user[1]))
   return element
 }
 
@@ -216,7 +229,7 @@ function enter() {
     return
   }
   removeHighlight()
-  pushQipao(`马上抽取[${curPrize().title}],不要走开。`)
+  pushQipao(`马上抽取[${prizeLabel()}],不要走开。`)
   switchScreen('lottery')
 }
 
@@ -233,9 +246,13 @@ function reset() {
   // 重置所有数据
   currentLuckys = []
   selectedCardIndex = []
+  roundSaved = false
   state.leftUsers = (state.users || []).slice()
   state.luckyUsers = {}
   state.currentTake = 0
+  state.resultVisible = false
+  state.introPlaying = false
+  state.introSeq = 0
   state.currentPrizeIndex = state.prizes.length - 1
   state.isLotting = false
   state.spinning = false
@@ -246,17 +263,41 @@ function reset() {
 /* ============================ 抽奖主流程 ============================ */
 
 function startLottery() {
+  const prize = curPrize()
+  const lucky = prize ? state.luckyUsers[prize.type] || [] : []
+  // 所有奖项都抽完时不再继续抽
+  if (
+    prize &&
+    state.currentPrizeIndex === topPrizeIndex() &&
+    prize.count <= lucky.length
+  ) {
+    state.isLotting = false
+    pushQipao('所有奖项都抽完啦，可以导出结果或重置数据。')
+    return
+  }
   state.isLotting = true
-  // 每次抽奖前先保存上一次的抽奖数据
-  saveData()
+  state.resultVisible = false
+  // 兜底：上一轮若因异常没落库，这里再补一次（已保存则自动跳过）
+  persistRound()
+  // 上一个奖项抽满后，进入更高奖项
+  advancePrize()
   // 更新剩余抽奖数目的数据显示
   changePrize()
   resetCard().then(() => {
-    lottery()
+    // 每轮开始前先播一遍「奖品飞入中央」的动效，再真正开始抽取
+    state.introSeq += 1
+    state.introPlaying = true
+    setTimeout(() => {
+      state.introPlaying = false
+      lottery()
+    }, INTRO_TIME)
   })
 }
 
 function onLotteryClick() {
+  // 开场动效 / 出结果动画期间忽略点击，只有真正旋转时才允许"结束抽奖"
+  if (state.introPlaying) return
+  if (state.isLotting && !state.spinning) return
   if (state.isLotting) {
     stopRotate()
   } else {
@@ -277,8 +318,9 @@ function lottery() {
     // 将之前的记录置空
     currentLuckys = []
     selectedCardIndex = []
+    roundSaved = false
     // 当前同时抽取的数目；当前奖品抽完还可以继续抽，但是不记录数据
-    const perCount = state.EACH_COUNT[state.currentPrizeIndex]
+    const perCount = curPrize().each || 1
     const luckyData = state.luckyUsers[curPrize().type]
     let leftCount = state.leftUsers.length
     let leftPrizeCount =
@@ -306,6 +348,9 @@ function lottery() {
         break
       }
     }
+    // 中奖人已经确定，立刻落库，刷新页面不会丢
+    state.resultVisible = true
+    persistRound()
     selectCard()
   })
 }
@@ -323,7 +368,20 @@ function reLottery() {
     return
   }
   api.saveErrorData(currentLuckys).catch(() => {})
-  pushQipao(`重新抽取[${curPrize().title}],做好准备`)
+  // 上一轮如果已经落库，先从中奖名单里撤销，避免重复计数
+  if (roundSaved) {
+    const prize = curPrize()
+    if (prize) {
+      const type = prize.type
+      const list = (state.luckyUsers[type] || []).filter(
+        u => !currentLuckys.includes(u)
+      )
+      state.luckyUsers[type] = list
+      api.setLuckyData(type, list).catch(() => {})
+    }
+    roundSaved = false
+  }
+  pushQipao(`重新抽取[${prizeLabel()}],做好准备`)
   state.isLotting = true
   resetCard().then(() => {
     lottery()
@@ -331,43 +389,63 @@ function reLottery() {
 }
 
 /**
- * 保存上一次抽奖结果（内存 + 持久化）
+ * 把本轮中奖结果落库（先写内存，再写服务端）。幂等：同一轮只写一次。
  */
-function saveData() {
-  const prize = curPrize()
-  if (!prize) {
+function persistRound() {
+  if (roundSaved) {
     return Promise.resolve()
   }
-  const type = prize.type
-  const luckys = state.luckyUsers[type] || []
-  const curLucky = luckys.concat(currentLuckys)
-  state.luckyUsers[type] = curLucky
+  const prize = curPrize()
+  if (!prize || currentLuckys.length === 0) {
+    return Promise.resolve()
+  }
 
-  if (prize.count <= curLucky.length) {
+  const type = prize.type
+  const curLucky = (state.luckyUsers[type] || []).concat(currentLuckys)
+  state.luckyUsers[type] = curLucky
+  // 名额已计入中奖名单，清掉预扣，避免左侧剩余数被扣两次
+  state.currentTake = 0
+  roundSaved = true
+
+  return api.setLuckyData(type, curLucky).catch(() => {
+    roundSaved = false
+  })
+}
+
+/** 最高等级的真实奖项下标（跳过 type 0 的占位奖） */
+function topPrizeIndex() {
+  const i = state.prizes.findIndex(p => p.type !== 0)
+  return i === -1 ? 0 : i
+}
+
+/** 当前奖项抽满后，下一次抽奖进入更高奖项 */
+function advancePrize() {
+  const prize = curPrize()
+  if (!prize) {
+    return
+  }
+  const luckys = state.luckyUsers[prize.type] || []
+  if (prize.count <= luckys.length) {
+    // 往下推进，但不低于最高等级奖项（最大奖抽完保持展示，不消失）
     let next = state.currentPrizeIndex - 1
-    if (next <= -1) {
-      next = 0
+    const min = topPrizeIndex()
+    if (next < min) {
+      next = min
     }
     state.currentPrizeIndex = next
   }
-
-  if (currentLuckys.length > 0) {
-    // 数据保存机制，以免服务器挂掉数据丢失
-    return api.saveData(type, currentLuckys).catch(() => {})
-  }
-  return Promise.resolve()
 }
 
 function changePrize() {
   // 本轮抽奖预扣的名额（展示剩余数使用）
-  state.currentTake = state.EACH_COUNT[state.currentPrizeIndex] || 0
+  state.currentTake = curPrize().each || 1
 }
 
 /**
  * 保存当前结果并导出 Excel
  */
 function saveAndExport() {
-  saveData()
+  persistRound()
     .then(() => {
       resetCard().then(() => {
         // 将之前的记录置空
@@ -412,17 +490,15 @@ function addHighlight() {
 
 function changeCard(cardIndex, user) {
   const card = threeDCards[cardIndex].element
-  card.innerHTML = `<div class="company">${state.COMPANY}</div><div class="name">${
-    user[1]
-  }</div><div class="details">${user[0] || ''}<br/>${
-    user[2] || 'PSST'
-  }</div>`
+  card.innerHTML = `<div class="company">一心向上</div><div class="name">${
+    user[0]
+  }</div><div class="details">${user[1] || ''}</div>`
 }
 
 function shine(cardIndex, color) {
   const card = threeDCards[cardIndex].element
   card.style.backgroundColor =
-    color || 'rgba(0,127,127,' + (Math.random() * 0.7 + 0.25) + ')'
+    color || 'rgba(255,255,255,' + (Math.random() * 0.2 + 0.75) + ')'
 }
 
 /**
@@ -550,9 +626,9 @@ function selectCard(duration = 600) {
     }
   }
 
-  const text = currentLuckys.map(item => item[1])
+  const text = currentLuckys.map(item => item[0])
   pushQipao(
-    `恭喜${text.join('、')}获得${curPrize().title}, 新的一年必定旺旺旺。`
+    `恭喜${text.join('、')}获得${prizeLabel()}, 新的一年必定旺旺旺。`
   )
 
   selectedCardIndex.forEach((cardIndex, index) => {
@@ -675,7 +751,7 @@ function onWindowResize() {
 }
 
 function createHighlight() {
-  const year = new Date().getFullYear() + ''
+  const year = '2027'
   const step = 4
   let xoffset = 1
   let yoffset = 1
