@@ -3,6 +3,9 @@
     <!-- 星空背景 -->
     <StarCanvas />
 
+    <!-- 春节氛围：金粉 / 福字 / 烟花 / 灯笼 -->
+    <FestiveBackground />
+
     <!-- Three CSS3D 容器（名牌墙 / 名牌球由引擎挂载） -->
     <div id="container" ref="containerRef"></div>
 
@@ -23,6 +26,7 @@
 <script setup>
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import StarCanvas from './components/StarCanvas.vue'
+import FestiveBackground from './components/FestiveBackground.vue'
 import PrizeBar from './components/PrizeBar.vue'
 import QipaoList from './components/QipaoList.vue'
 import MusicControl from './components/MusicControl.vue'

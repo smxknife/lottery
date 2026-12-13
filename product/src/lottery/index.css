@@ -4,7 +4,7 @@ body {
 }
 
 body {
-  background: radial-gradient(ellipse at center bottom, #ff4444 0%, #e74c3c 30%, #c0392b 50%, #8b0000 75%, #4a0000 100%);
+  background: radial-gradient(ellipse at 50% 78%, #ff5545 0%, #ee4232 26%, #c8261a 52%, #8b0d06 78%, #3f0300 100%);
   margin: 0;
   font-family: Helvetica, sans-serif;
   overflow: hidden;
@@ -264,6 +264,7 @@ button:active {
   align-items: baseline;
   flex-wrap: wrap;
   gap: 1vh;
+  max-width: 40vw;
 }
 
 .now-label {
